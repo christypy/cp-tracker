@@ -5146,6 +5146,18 @@
   function sortedBrands(count){
     return Object.keys(count).sort((a, b) => count[b] - count[a] || a.localeCompare(b, "zh-Hant"));
   }
+  // 效能重點：打字時（input 事件）只更新「已選中的標籤高亮」，不重算品牌清單、也不重建 datalist／按鈕 DOM。
+  // 品牌清單只在「類別、子類別、品項資料」改變時才重算；而且算完若結果跟上次一樣，就完全不動 DOM。
+  // （原本每打一個字都整個重建 datalist 與按鈕，手機輸入法會被拖得很慢。）
+  let lastBrandSig = null;
+  function updateBrandChipActive(){
+    const chipsEl = $("brandChips");
+    if(!chipsEl) return;
+    const cur = $("itemBrand").value.trim();
+    chipsEl.querySelectorAll(".chip").forEach(c => {
+      c.classList.toggle("active", c.dataset.brand === cur);
+    });
+  }
   function renderBrandOptions(){
     const dl = $("brandList");
     const chipsEl = $("brandChips");
@@ -5157,32 +5169,50 @@
       scoped = all.filter(it => it.category === parent);
       if(selectedSubCategories.length){
         const bySub = scoped.filter(it => subCategoriesOf(it).some(sc => selectedSubCategories.includes(sc)));
-        if(sortedBrands(brandCountsFor(bySub)).length) scoped = bySub;
+        if(bySub.some(it => String(it.brand || "").trim())) scoped = bySub;
       }
     }
     const scopedBrands = sortedBrands(brandCountsFor(scoped));
     const rest = sortedBrands(brandCountsFor(all)).filter(b => !scopedBrands.includes(b));
-    dl.innerHTML = "";
+    const sig = scopedBrands.join("\u0001") + "\u0002" + rest.join("\u0001");
+    if(sig === lastBrandSig){          // 清單沒變：不碰 DOM，只同步高亮
+      updateBrandChipActive();
+      return;
+    }
+    lastBrandSig = sig;
+
+    const dlFrag = document.createDocumentFragment();
     scopedBrands.concat(rest).forEach(b => {
       const o = document.createElement("option");
       o.value = b;
-      dl.appendChild(o);
+      dlFrag.appendChild(o);
     });
-    chipsEl.innerHTML = "";
+    dl.textContent = "";
+    dl.appendChild(dlFrag);
+
+    const chipFrag = document.createDocumentFragment();
     scopedBrands.slice(0, 12).forEach(b => {
       const c = document.createElement("button");
       c.type = "button";
-      c.className = "chip sub" + ($("itemBrand").value.trim() === b ? " active" : "");
+      c.className = "chip sub";
+      c.dataset.brand = b;
       c.textContent = b;
-      c.addEventListener("click", () => {
-        const inp = $("itemBrand");
-        inp.value = (inp.value.trim() === b) ? "" : b;   // 再點一次取消
-        renderBrandOptions();
-      });
-      chipsEl.appendChild(c);
+      chipFrag.appendChild(c);
     });
+    chipsEl.textContent = "";
+    chipsEl.appendChild(chipFrag);
+    updateBrandChipActive();
   }
-  $("itemBrand").addEventListener("input", renderBrandOptions);
+  // 事件委派：點標籤只綁一次，不用每次重建都重新綁
+  $("brandChips").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip");
+    if(!c) return;
+    const inp = $("itemBrand");
+    inp.value = (inp.value.trim() === c.dataset.brand) ? "" : c.dataset.brand;   // 再點一次取消
+    updateBrandChipActive();
+  });
+  // 打字時只做最輕量的高亮更新
+  $("itemBrand").addEventListener("input", updateBrandChipActive);
 
   // ---------- 編輯品項 ----------
   const formTitle = $("formTitle");
